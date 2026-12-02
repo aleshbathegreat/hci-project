@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
 
+const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycby1XApFUeRRXnQgCVFrwTB9ormFlvVGhGa-gY9txXdVTTyknSqNxmcbvn0OxKX31Tdk/exec';
+
 const BASE_TASKS = [
   {
     id: 'TD1',
@@ -39,7 +41,6 @@ const BASE_TASKS = [
   }
 ];
 
-// Interleave every task: Standard (Normal) first, then ADHD-Optimized
 const STUDY_STEPS = BASE_TASKS.flatMap((task) => [
   { ...task, mode: 'standard', modeLabel: 'Standard Interface' },
   { ...task, mode: 'adapted', modeLabel: 'ADHD-Optimized Interface' }
@@ -76,34 +77,42 @@ const CLINICS = {
 };
 
 export default function App() {
-  // Screens: 'screening' | 'task' | 'postTask' | 'endSurvey' | 'completion' | 'researcher'
+  // Screens: 'screening' | 'task' | 'postTask' | 'endSurvey' | 'completion'
   const [screen, setScreen] = useState('screening');
 
-  // Screening State
-  const [participantId, setParticipantId] = useState('');
+  // Screening State (Name instead of Participant ID)
+  const [participantName, setParticipantName] = useState('');
   const [age, setAge] = useState('');
   const [adhdStatus, setAdhdStatus] = useState('ADHD');
   const [consent, setConsent] = useState(false);
 
-  // Step Progression (12 steps: 6 tasks x 2 interfaces)
+  // Step Progression
   const [stepIndex, setStepIndex] = useState(0);
   const currentStep = STUDY_STEPS[stepIndex] || STUDY_STEPS[0];
   const uiMode = currentStep.mode;
 
-  // Silent Telemetry per Step
+  // Silent Telemetry
   const [taskStartMs, setTaskStartMs] = useState(Date.now());
   const [clicks, setClicks] = useState(0);
   const [errors, setErrors] = useState(0);
   const [gaveUp, setGaveUp] = useState(false);
   const [taskLogs, setTaskLogs] = useState([]);
 
-  // Post-Task Feedback
+  // Per-Task Feedback
   const [difficulty, setDifficulty] = useState(5);
   const [taskComment, setTaskComment] = useState('');
 
-  // End-of-Study Survey
-  const [nasaTlx, setNasaTlx] = useState(50);
-  const [susScore, setSusScore] = useState(70);
+  // End-of-Study Plain-Language Feedback
+  const [preferredUi, setPreferredUi] = useState('ADHD-Optimized');
+  const [easierUi, setEasierUi] = useState('ADHD-Optimized');
+  const [lessDistractingUi, setLessDistractingUi] = useState('ADHD-Optimized');
+  const [difficultBothNav, setDifficultBothNav] = useState('No');
+  const [standardNavDifficulty, setStandardNavDifficulty] = useState(5);
+  const [adhdNavDifficulty, setAdhdNavDifficulty] = useState(3);
+  const [mentalEffort, setMentalEffort] = useState(5);
+  const [overallEase, setOverallEase] = useState(7);
+  const [finalComments, setFinalComments] = useState('');
+  const [submitting, setSubmitting] = useState(false);
 
   // To-Do App State
   const [labels, setLabels] = useState(['Work', 'Personal', 'Errands']);
@@ -137,10 +146,8 @@ export default function App() {
   const [patientPhone, setPatientPhone] = useState('555-0199');
   const [bookingConfirmed, setBookingConfirmed] = useState(false);
 
-  // Standard UI Distraction Banner
   const [promoDismissed, setPromoDismissed] = useState(false);
 
-  // Reset UI state cleanly whenever moving to a new task/interface step
   useEffect(() => {
     if (screen !== 'task') return;
     setTaskStartMs(Date.now());
@@ -149,7 +156,6 @@ export default function App() {
     setGaveUp(false);
     setPromoDismissed(false);
 
-    // Reset To-Do state
     setTodos(INITIAL_TODOS);
     setNewTitle('');
     setNewLabel('Work');
@@ -159,7 +165,6 @@ export default function App() {
     setEditingTodoId(null);
     setAdhdTodoStep(1);
 
-    // Reset Shopping state (pre-load cart for Task 5 / SH2 so user can go straight to checkout)
     setSearchQuery('');
     setMaxPrice(120);
     setCart(currentStep.id === 'SH2' ? [PRODUCTS[0]] : []);
@@ -169,7 +174,6 @@ export default function App() {
     setAddress('');
     setOrderPlaced(false);
 
-    // Reset Booking state
     setBookingStep(1);
     setClinic('Focus Clinic');
     setBookingDate('2026-12-10');
@@ -229,21 +233,45 @@ export default function App() {
     }
   };
 
-  const saveFinalSession = (e) => {
+  const saveFinalSession = async (e) => {
     e.preventDefault();
+    setSubmitting(true);
+
     const record = {
       sessionId: `S-${Date.now()}`,
       timestamp: new Date().toISOString(),
-      participantId,
+      name: participantName.trim(),
       age,
       adhdStatus,
-      nasaTlx: Number(nasaTlx),
-      susScore: Number(susScore),
+      finalFeedback: {
+        preferredUi,
+        easierUi,
+        lessDistractingUi,
+        difficultBothNav,
+        standardNavDifficulty: Number(standardNavDifficulty),
+        adhdNavDifficulty: Number(adhdNavDifficulty),
+        mentalEffortWorkload: Number(mentalEffort),
+        overallEaseUsability: Number(overallEase),
+        finalComments: finalComments.trim()
+      },
       trials: taskLogs
     };
-    const existing = JSON.parse(localStorage.getItem('tm_adhd_study_logs') || '[]');
-    localStorage.setItem('tm_adhd_study_logs', JSON.stringify([...existing, record]));
-    setScreen('completion');
+
+    try {
+      if (GOOGLE_SHEET_URL && !GOOGLE_SHEET_URL.includes('PASTE_YOUR_WEB_APP_URL_HERE')) {
+        await fetch(GOOGLE_SHEET_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(record)
+        });
+      }
+    } catch (err) {
+      console.error('Submission error:', err);
+    } finally {
+      setSubmitting(false);
+      setScreen('completion');
+    }
   };
 
   // To-Do Handlers
@@ -300,7 +328,7 @@ export default function App() {
       {/* ================= SCREEN 1: SCREENING ================= */}
       {screen === 'screening' && (
         <div style={{ maxWidth: '540px', margin: '52px auto', backgroundColor: '#FFF', padding: '32px', borderRadius: '14px', boxShadow: '0 4px 20px rgba(0,0,0,0.08)' }}>
-          <h1 style={{ margin: '0 0 6px', fontSize: '23px' }}>TaskMaster — ADHD Interface Study</h1>
+          <h1 style={{ margin: '0 0 6px', fontSize: '23px' }}>TaskMaster — Interface Study</h1>
           <p style={{ margin: '0 0 22px', color: '#475569', fontSize: '14px', lineHeight: 1.5 }}>
             You will complete 6 short tasks across 3 apps (To-Do, Shopping, and Appointment Booking). Each task is performed once on a <b>Standard</b> interface and once on an <b>ADHD-Optimized</b> interface.
           </p>
@@ -308,7 +336,7 @@ export default function App() {
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              if (!participantId.trim() || !age || !consent) return;
+              if (!participantName.trim() || !age || !consent) return;
               setTaskLogs([]);
               setStepIndex(0);
               setScreen('task');
@@ -316,13 +344,13 @@ export default function App() {
             style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}
           >
             <div>
-              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Participant ID</label>
+              <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Full Name</label>
               <input
                 type="text"
                 required
-                placeholder="e.g., P-101"
-                value={participantId}
-                onChange={(e) => setParticipantId(e.target.value)}
+                placeholder="Enter your name"
+                value={participantName}
+                onChange={(e) => setParticipantName(e.target.value)}
                 style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }}
               />
             </div>
@@ -354,29 +382,19 @@ export default function App() {
 
             <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '13px', marginTop: '4px', cursor: 'pointer' }}>
               <input type="checkbox" required checked={consent} onChange={(e) => setConsent(e.target.checked)} />
-              <span>I consent to anonymous task telemetry recording for this study.</span>
+              <span>I consent to participate in this study and have my task responses recorded.</span>
             </label>
 
             <button type="submit" style={{ marginTop: '6px', padding: '12px', backgroundColor: '#2563EB', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '15px', cursor: 'pointer' }}>
               Begin Study →
             </button>
           </form>
-
-          <div style={{ marginTop: '22px', textAlign: 'center', borderTop: '1px solid #F1F5F9', paddingTop: '14px' }}>
-            <button
-              onClick={() => setScreen('researcher')}
-              style={{ background: 'none', border: 'none', color: '#64748B', fontSize: '12px', textDecoration: 'underline', cursor: 'pointer' }}
-            >
-              Researcher Portal (View Logs & Export JSON)
-            </button>
-          </div>
         </div>
       )}
 
       {/* ================= SCREEN 2: ACTIVE TASK ================= */}
       {screen === 'task' && (
         <div style={{ paddingBottom: '48px' }}>
-          {/* Top Experiment Task Banner (Telemetry is Silent) */}
           <div style={{ backgroundColor: '#0F172A', color: '#FFF', padding: '12px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '16px', flexWrap: 'wrap', position: 'sticky', top: 0, zIndex: 40, boxShadow: '0 2px 8px rgba(0,0,0,0.2)' }}>
             <div>
               <div style={{ fontSize: '12px', color: '#93C5FD', fontWeight: 700, letterSpacing: '0.3px' }}>
@@ -400,10 +418,9 @@ export default function App() {
             </div>
           </div>
 
-          {/* ================= APP 1: TO-DO LIST (TaskMaster) ================= */}
+          {/* APP 1: TO-DO LIST */}
           {currentStep.ui === 'todo' && (
             <div style={{ maxWidth: '1120px', margin: '24px auto', padding: '0 16px' }}>
-              {/* App Header */}
               <header style={{ backgroundColor: uiMode === 'standard' ? '#4F46E5' : '#FFFFFF', color: uiMode === 'standard' ? '#FFF' : '#0F172A', padding: '14px 22px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', border: uiMode === 'adapted' ? '1px solid #E2E8F0' : 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
                   <span style={{ fontSize: '20px', fontWeight: 800 }}>
@@ -430,7 +447,6 @@ export default function App() {
                 </div>
               </header>
 
-              {/* Standard Promo Banner */}
               {uiMode === 'standard' && !promoDismissed && (
                 <div style={{ background: 'linear-gradient(90deg, #EC4899, #8B5CF6)', color: '#FFF', padding: '10px 16px', borderRadius: '10px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px' }}>
                   <span onClick={logError} style={{ cursor: 'pointer' }}>🎉 <b>PRO UPGRADE:</b> Unlock AI Scheduling, Unlimited Tags & Team Sync for 50% off!</span>
@@ -439,7 +455,6 @@ export default function App() {
               )}
 
               <div style={{ display: 'grid', gridTemplateColumns: uiMode === 'standard' ? '220px 1fr 240px' : '220px 1fr', gap: '18px' }}>
-                {/* Left Sidebar (Hardcoded realistic nav) */}
                 <aside style={{ backgroundColor: '#FFF', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0', height: 'fit-content' }}>
                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', marginBottom: '10px' }}>My Lists</div>
                   {['All Tasks', ...labels].map((l, idx) => (
@@ -457,11 +472,9 @@ export default function App() {
                   </div>
                 </aside>
 
-                {/* Main Task Area */}
                 <main style={{ backgroundColor: '#FFF', padding: '22px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                   <h2 style={{ margin: '0 0 14px', fontSize: '18px' }}>All Tasks</h2>
 
-                  {/* Create Task Panel */}
                   <div style={{ padding: '16px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #E2E8F0', marginBottom: '20px' }}>
                     <div style={{ fontWeight: 700, fontSize: '14px', marginBottom: '10px', display: 'flex', justifyContent: 'space-between' }}>
                       <span>+ Add New Task</span>
@@ -515,7 +528,6 @@ export default function App() {
                     )}
                   </div>
 
-                  {/* Task Cards */}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: '10px' }}>
                     {todos.map((t) => (
                       <div key={t.id} style={{ padding: '14px', border: '1px solid #E2E8F0', borderRadius: '10px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '10px', flexWrap: 'wrap', backgroundColor: t.completed ? '#F8FAFC' : '#FFF' }}>
@@ -570,7 +582,6 @@ export default function App() {
                   </div>
                 </main>
 
-                {/* Right Distraction Sidebar (Standard Only) */}
                 {uiMode === 'standard' && (
                   <aside style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
                     <div style={{ backgroundColor: '#FFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
@@ -592,10 +603,9 @@ export default function App() {
             </div>
           )}
 
-          {/* ================= APP 2: SHOPPING SITE (FocusMart) ================= */}
+          {/* APP 2: SHOPPING SITE */}
           {currentStep.ui === 'shopping' && (
             <div style={{ maxWidth: '1160px', margin: '24px auto', padding: '0 16px' }}>
-              {/* Full Storefront Navbar */}
               <header style={{ backgroundColor: uiMode === 'standard' ? '#1E293B' : '#FFFFFF', color: uiMode === 'standard' ? '#FFF' : '#0F172A', padding: '14px 24px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', border: uiMode === 'adapted' ? '1px solid #E2E8F0' : 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
                   <span style={{ fontSize: '21px', fontWeight: 800, letterSpacing: '-0.5px' }}>🛍️ FocusMart</span>
@@ -614,7 +624,6 @@ export default function App() {
                 </div>
               </header>
 
-              {/* Standard Storefront Flash Promo Banner */}
               {uiMode === 'standard' && !promoDismissed && (
                 <div style={{ background: 'linear-gradient(90deg, #F97316, #EF4444)', color: '#FFF', padding: '10px 18px', borderRadius: '10px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px' }}>
                   <span onClick={logError} style={{ cursor: 'pointer' }}>⚡ <b>LIMITED TIME OFFER:</b> Free Express Shipping on orders over $99 + Spin the Wheel for Bonus Coupons!</span>
@@ -623,7 +632,6 @@ export default function App() {
               )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '240px 1fr 320px', gap: '18px', alignItems: 'start' }}>
-                {/* Left Filter Sidebar (Feels like a real store) */}
                 <aside style={{ backgroundColor: '#FFF', padding: '18px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                   <div style={{ fontWeight: 700, fontSize: '15px', marginBottom: '12px' }}>Filter Products</div>
 
@@ -661,7 +669,6 @@ export default function App() {
                   </div>
                 </aside>
 
-                {/* Center Product Catalog */}
                 <main style={{ backgroundColor: '#FFF', padding: '18px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '14px' }}>
                     <h2 style={{ margin: 0, fontSize: '18px' }}>Catalog ({filteredProducts.length} items)</h2>
@@ -702,7 +709,6 @@ export default function App() {
                   </div>
                 </main>
 
-                {/* Right Cart & Checkout Panel */}
                 <aside style={{ backgroundColor: '#FFF', padding: '18px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                   <h3 style={{ margin: '0 0 12px', fontSize: '16px', borderBottom: '1px solid #F1F5F9', paddingBottom: '8px' }}>🛒 Order Summary</h3>
 
@@ -790,10 +796,9 @@ export default function App() {
             </div>
           )}
 
-          {/* ================= APP 3: APPOINTMENT BOOKING (MediBook) ================= */}
+          {/* APP 3: APPOINTMENT BOOKING */}
           {currentStep.ui === 'booking' && (
             <div style={{ maxWidth: '1040px', margin: '24px auto', padding: '0 16px' }}>
-              {/* Clinic Portal Header */}
               <header style={{ backgroundColor: uiMode === 'standard' ? '#0F766E' : '#FFFFFF', color: uiMode === 'standard' ? '#FFF' : '#0F172A', padding: '14px 24px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', border: uiMode === 'adapted' ? '1px solid #E2E8F0' : 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
                   <span style={{ fontSize: '20px', fontWeight: 800 }}>🏥 MediBook Health Portal</span>
@@ -807,7 +812,6 @@ export default function App() {
                 <span style={{ fontSize: '13px', fontWeight: 600 }}>📞 24/7 Nurse Line</span>
               </header>
 
-              {/* Standard Notice Banner */}
               {uiMode === 'standard' && !promoDismissed && (
                 <div style={{ backgroundColor: '#FEF3C7', border: '1px solid #F59E0B', color: '#92400E', padding: '10px 16px', borderRadius: '10px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                   <span onClick={logError} style={{ cursor: 'pointer' }}>📢 <b>Seasonal Flu Shots Available!</b> Walk-ins welcome Monday–Friday. Download our mobile app for lab results.</span>
@@ -816,7 +820,6 @@ export default function App() {
               )}
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: '18px', alignItems: 'start' }}>
-                {/* Main Booking Card */}
                 <main style={{ backgroundColor: '#FFF', padding: '24px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                   {uiMode === 'adapted' && (
                     <div style={{ marginBottom: '20px' }}>
@@ -908,7 +911,6 @@ export default function App() {
                   </div>
                 </main>
 
-                {/* Right Hardcoded Clinic Details Sidebar */}
                 <aside style={{ backgroundColor: '#FFF', padding: '18px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
                   <div style={{ fontSize: '12px', fontWeight: 700, color: '#0F766E', textTransform: 'uppercase', marginBottom: '6px' }}>Selected Clinic Info</div>
                   <h3 style={{ margin: '0 0 8px', fontSize: '17px' }}>{clinic}</h3>
@@ -929,7 +931,7 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= SCREEN 3: POST-TASK DIFFICULTY (0-10) & COMMENTS ================= */}
+      {/* ================= SCREEN 3: POST-TASK RATING ================= */}
       {screen === 'postTask' && (
         <div style={{ maxWidth: '520px', margin: '56px auto', backgroundColor: '#FFF', padding: '28px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
           <div style={{ fontSize: '12px', fontWeight: 700, color: '#2563EB', marginBottom: '4px' }}>
@@ -971,29 +973,102 @@ export default function App() {
         </div>
       )}
 
-      {/* ================= SCREEN 4: END-OF-SESSION WORKLOAD & USABILITY ================= */}
+      {/* ================= SCREEN 4: PLAIN-LANGUAGE FINAL QUESTIONS ================= */}
       {screen === 'endSurvey' && (
-        <div style={{ maxWidth: '520px', margin: '56px auto', backgroundColor: '#FFF', padding: '28px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
-          <h2 style={{ margin: '0 0 8px' }}>Overall Session Feedback</h2>
-          <p style={{ margin: '0 0 18px', fontSize: '13px', color: '#64748B' }}>Final workload (NASA-TLX) and usability (SUS) ratings.</p>
+        <div style={{ maxWidth: '620px', margin: '40px auto', backgroundColor: '#FFF', padding: '32px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
+          <h2 style={{ margin: '0 0 6px' }}>Final Questions About Your Experience</h2>
+          <p style={{ margin: '0 0 22px', fontSize: '14px', color: '#64748B' }}>
+            Please compare the two versions you just used (Standard vs. ADHD-Optimized).
+          </p>
 
-          <form onSubmit={saveFinalSession} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+          <form onSubmit={saveFinalSession} style={{ display: 'flex', flexDirection: 'column', gap: '18px' }}>
             <div>
-              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600 }}>
-                Perceived Workload / NASA-TLX (0–100): <b>{nasaTlx}</b>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                1. Which interface did you prefer overall?
               </label>
-              <input type="range" min="0" max="100" value={nasaTlx} onChange={(e) => setNasaTlx(e.target.value)} style={{ width: '100%' }} />
+              <select value={preferredUi} onChange={(e) => setPreferredUi(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFF' }}>
+                <option value="Standard">Standard Interface</option>
+                <option value="ADHD-Optimized">ADHD-Optimized Interface</option>
+                <option value="No preference">No preference</option>
+              </select>
             </div>
 
             <div>
-              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600 }}>
-                Overall Usability / SUS (0–100): <b>{susScore}</b>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                2. Which interface did you find easier to use?
               </label>
-              <input type="range" min="0" max="100" value={susScore} onChange={(e) => setSusScore(e.target.value)} style={{ width: '100%' }} />
+              <select value={easierUi} onChange={(e) => setEasierUi(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFF' }}>
+                <option value="Standard">Standard Interface</option>
+                <option value="ADHD-Optimized">ADHD-Optimized Interface</option>
+                <option value="About the same">About the same</option>
+              </select>
             </div>
 
-            <button type="submit" style={{ padding: '12px', backgroundColor: '#16A34A', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
-              Save & Finish Session
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                3. Which interface felt less distracting?
+              </label>
+              <select value={lessDistractingUi} onChange={(e) => setLessDistractingUi(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFF' }}>
+                <option value="Standard">Standard Interface</option>
+                <option value="ADHD-Optimized">ADHD-Optimized Interface</option>
+                <option value="About the same">About the same</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                4. Was it difficult to navigate both interfaces?
+              </label>
+              <select value={difficultBothNav} onChange={(e) => setDifficultBothNav(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFF' }}>
+                <option value="No">No, at least one was easy to navigate</option>
+                <option value="Somewhat">Somewhat difficult on both</option>
+                <option value="Yes">Yes, both were difficult to navigate</option>
+              </select>
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                5. How difficult was the <b>Standard</b> interface to navigate? (0 = Very Easy, 10 = Very Difficult): <b>{standardNavDifficulty}</b>
+              </label>
+              <input type="range" min="0" max="10" value={standardNavDifficulty} onChange={(e) => setStandardNavDifficulty(e.target.value)} style={{ width: '100%' }} />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                6. How difficult was the <b>ADHD-Optimized</b> interface to navigate? (0 = Very Easy, 10 = Very Difficult): <b>{adhdNavDifficulty}</b>
+              </label>
+              <input type="range" min="0" max="10" value={adhdNavDifficulty} onChange={(e) => setAdhdNavDifficulty(e.target.value)} style={{ width: '100%' }} />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                7. How mentally tiring or overwhelming did the tasks feel overall? (0 = Not tiring at all, 10 = Very exhausting): <b>{mentalEffort}</b>
+              </label>
+              <input type="range" min="0" max="10" value={mentalEffort} onChange={(e) => setMentalEffort(e.target.value)} style={{ width: '100%' }} />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                8. How smooth, clear, and straightforward was the overall experience? (0 = Very clunky, 10 = Very smooth): <b>{overallEase}</b>
+              </label>
+              <input type="range" min="0" max="10" value={overallEase} onChange={(e) => setOverallEase(e.target.value)} style={{ width: '100%' }} />
+            </div>
+
+            <div>
+              <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                9. Any final thoughts or suggestions? (Optional)
+              </label>
+              <textarea
+                rows="3"
+                placeholder="Share anything else about what helped or bothered you..."
+                value={finalComments}
+                onChange={(e) => setFinalComments(e.target.value)}
+                style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }}
+              />
+            </div>
+
+            <button type="submit" disabled={submitting} style={{ padding: '12px', backgroundColor: '#16A34A', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, fontSize: '15px', cursor: 'pointer', opacity: submitting ? 0.7 : 1 }}>
+              {submitting ? 'Submitting...' : 'Submit & Finish Study'}
             </button>
           </form>
         </div>
@@ -1002,67 +1077,22 @@ export default function App() {
       {/* ================= SCREEN 5: COMPLETION ================= */}
       {screen === 'completion' && (
         <div style={{ maxWidth: '480px', margin: '72px auto', backgroundColor: '#FFF', padding: '32px', borderRadius: '14px', textAlign: 'center', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
-          <h2 style={{ color: '#16A34A', marginTop: 0 }}>Study Complete!</h2>
-          <p style={{ color: '#475569' }}>All 12 trials and feedback responses have been saved.</p>
+          <h2 style={{ color: '#16A34A', marginTop: 0 }}>Thank You, {participantName}!</h2>
+          <p style={{ color: '#475569', lineHeight: 1.5 }}>
+            Your responses have been recorded. You may now close this window.
+          </p>
           <button
             onClick={() => {
-              setParticipantId('');
+              setParticipantName('');
               setAge('');
               setConsent(false);
+              setFinalComments('');
               setScreen('screening');
             }}
-            style={{ padding: '10px 20px', backgroundColor: '#2563EB', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer', marginRight: '10px' }}
+            style={{ marginTop: '10px', padding: '10px 20px', backgroundColor: '#2563EB', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
           >
-            New Participant
+            Start New Session
           </button>
-          <button
-            onClick={() => setScreen('researcher')}
-            style={{ padding: '10px 16px', backgroundColor: '#E2E8F0', color: '#0F172A', border: 'none', borderRadius: '8px', fontWeight: 600, cursor: 'pointer' }}
-          >
-            Researcher Logs
-          </button>
-        </div>
-      )}
-
-      {/* ================= SCREEN 6: RESEARCHER PORTAL ================= */}
-      {screen === 'researcher' && (
-        <div style={{ maxWidth: '920px', margin: '36px auto', backgroundColor: '#FFF', padding: '24px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px' }}>
-            <h2 style={{ margin: 0 }}>Researcher Portal — Collected Study Logs</h2>
-            <button onClick={() => setScreen('screening')} style={{ padding: '8px 14px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#FFF', cursor: 'pointer' }}>
-              ← Back
-            </button>
-          </div>
-
-          <pre style={{ backgroundColor: '#0F172A', color: '#E2E8F0', padding: '14px', borderRadius: '8px', fontSize: '12px', overflowX: 'auto', maxHeight: '380px' }}>
-            {JSON.stringify(JSON.parse(localStorage.getItem('tm_adhd_study_logs') || '[]'), null, 2)}
-          </pre>
-
-          <div style={{ marginTop: '14px', display: 'flex', gap: '10px' }}>
-            <button
-              onClick={() => {
-                const data = localStorage.getItem('tm_adhd_study_logs') || '[]';
-                const blob = new Blob([data], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = 'taskmaster_adhd_logs.json';
-                a.click();
-              }}
-              style={{ padding: '8px 16px', backgroundColor: '#2563EB', color: '#FFF', border: 'none', borderRadius: '6px', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Download JSON
-            </button>
-            <button
-              onClick={() => {
-                localStorage.removeItem('tm_adhd_study_logs');
-                setScreen('researcher');
-              }}
-              style={{ padding: '8px 16px', backgroundColor: '#EF4444', color: '#FFF', border: 'none', borderRadius: '6px', fontWeight: 700, cursor: 'pointer' }}
-            >
-              Clear Logs
-            </button>
-          </div>
         </div>
       )}
     </div>
