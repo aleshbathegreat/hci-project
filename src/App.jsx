@@ -1,6 +1,6 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 
-const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycby1XApFUeRRXnQgCVFrwTB9ormFlvVGhGa-gY9txXdVTTyknSqNxmcbvn0OxKX31Tdk/exec';
+const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyLtxVOtZbbaMgB4-b83aR3X5_rZl-QtBp4gWXyut14_jzLS0ZZHGq7YYROtqKT2_RH/exec';
 
 const BASE_TASKS = [
   {
@@ -236,6 +236,32 @@ function Confetti() {
   );
 }
 
+const HEURISTIC_QUESTIONS = [
+  { key: 'h1_systemStatus', label: 'I could always tell what was happening and what step I was on.' },
+  { key: 'h2_realWorldMatch', label: 'The words, labels, and icons made sense right away.' },
+  { key: 'h3_userControl', label: 'It was easy to go back or fix a mistake if I clicked the wrong thing.' },
+  { key: 'h4_consistency', label: 'Buttons and menus behaved the way I expected across the screens.' },
+  { key: 'h5_errorPrevention', label: 'The design helped stop me from making mistakes in the first place.' },
+  { key: 'h6_recognition', label: 'I did not have to memorize details—the info I needed stayed visible.' },
+  { key: 'h7_efficiency', label: 'I could finish tasks smoothly without unnecessary extra steps.' },
+  { key: 'h8_minimalism', label: 'The screens felt clean and free of clutter or things I did not need.' },
+  { key: 'h9_errorRecovery', label: 'When something was wrong or missing, it was clear how to fix it.' },
+  { key: 'h10_helpClarity', label: 'The on-screen instructions and guidance made it clear what to do.' }
+];
+
+const DEFAULT_HEURISTICS = {
+  h1_systemStatus: 5,
+  h2_realWorldMatch: 5,
+  h3_userControl: 5,
+  h4_consistency: 5,
+  h5_errorPrevention: 5,
+  h6_recognition: 5,
+  h7_efficiency: 5,
+  h8_minimalism: 5,
+  h9_errorRecovery: 5,
+  h10_helpClarity: 5
+};
+
 export default function App() {
   // Screens: 'screening' | 'task' | 'postTask' | 'endSurvey' | 'completion'
   const [screen, setScreen] = useState('screening');
@@ -271,6 +297,7 @@ export default function App() {
   const [adhdNavDifficulty, setAdhdNavDifficulty] = useState(3);
   const [mentalEffort, setMentalEffort] = useState(5);
   const [overallEase, setOverallEase] = useState(7);
+  const [heuristics, setHeuristics] = useState(DEFAULT_HEURISTICS);
   const [finalComments, setFinalComments] = useState('');
   const [submitting, setSubmitting] = useState(false);
 
@@ -314,7 +341,11 @@ export default function App() {
   const [formMsg, setFormMsg] = useState('');
   const [qtyTouched, setQtyTouched] = useState(false);
   const [toast, setToast] = useState(null);
-  const [finished, setFinished] = useState(false); // participant performed the final action of the task (correct or not)
+  const [finished, setFinished] = useState(false);
+
+  // Refs to prevent double-triggering auto-advance
+  const autoAdvancingRef = useRef(false);
+  const autoTimerRef = useRef(null);
 
   useEffect(() => {
     if (!toast) return;
@@ -324,6 +355,12 @@ export default function App() {
 
   useEffect(() => {
     if (screen !== 'task') return;
+    autoAdvancingRef.current = false;
+    if (autoTimerRef.current) {
+      clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
+
     setTaskStartMs(Date.now());
     setClicks(0);
     setErrors(0);
@@ -368,8 +405,12 @@ export default function App() {
     setErrors((e) => e + 1);
   };
 
-  const finishCurrentStep = (abandoned = false) => {
-    const durationSec = Math.max(1, Math.round((Date.now() - taskStartMs) / 1000));
+  const finishCurrentStep = (abandoned = false, exactDurationMs = null) => {
+    if (autoTimerRef.current) {
+      clearTimeout(autoTimerRef.current);
+      autoTimerRef.current = null;
+    }
+    const durationMs = exactDurationMs !== null ? exactDurationMs : Math.max(1, Date.now() - taskStartMs);
     setGaveUp(abandoned);
     setTaskLogs((prev) => [
       ...prev,
@@ -377,10 +418,10 @@ export default function App() {
         taskId: currentStep.id,
         ui: currentStep.ui,
         mode: currentStep.mode,
-        durationSec,
+        durationMs,
         clicks,
         errors,
-        abandoned,
+        gaveUp: abandoned ? 1 : 0,
         difficulty: null,
         comment: ''
       }
@@ -432,6 +473,16 @@ export default function App() {
         adhdNavDifficulty: Number(adhdNavDifficulty),
         mentalEffortWorkload: Number(mentalEffort),
         overallEaseUsability: Number(overallEase),
+        h1_systemStatus: Number(heuristics.h1_systemStatus),
+        h2_realWorldMatch: Number(heuristics.h2_realWorldMatch),
+        h3_userControl: Number(heuristics.h3_userControl),
+        h4_consistency: Number(heuristics.h4_consistency),
+        h5_errorPrevention: Number(heuristics.h5_errorPrevention),
+        h6_recognition: Number(heuristics.h6_recognition),
+        h7_efficiency: Number(heuristics.h7_efficiency),
+        h8_minimalism: Number(heuristics.h8_minimalism),
+        h9_errorRecovery: Number(heuristics.h9_errorRecovery),
+        h10_helpClarity: Number(heuristics.h10_helpClarity),
         finalComments: finalComments.trim()
       },
       trials: taskLogs
@@ -492,16 +543,12 @@ export default function App() {
 
   const handleDeleteTodo = (id) => {
     logClick();
-    const t = todos.find((x) => x.id === id);
     setTodos((prev) => prev.filter((x) => x.id !== id));
-    if (t && currentStep.id === 'TD3') finishTask('Task deleted!');
   };
 
   const toggleTodoDone = (id) => {
     logClick();
-    const t = todos.find((x) => x.id === id);
-    setTodos((prev) => prev.map((x) => (x.id === id ? { ...x, completed: !x.completed } : x)));
-    if (t && !t.completed && currentStep.id === 'TD1') finishTask('Task completed!');
+    setTodos((prev) => prev.map((t) => (t.id === id ? { ...t, completed: !t.completed } : t)));
   };
 
   const filteredProducts = PRODUCTS.filter(
@@ -513,10 +560,9 @@ export default function App() {
   const finalTotal = (subtotal - discountAmount).toFixed(2);
   const selectedClinicInfo = CLINICS[clinic] || { doctor: '—', specialty: 'Choose a clinic to see its details', address: '—', hours: '—', phone: '—' };
 
-  // ---------- ADHD-optimized interface ----------
+  // ---------- Task goal evaluation & auto-advance ----------
   const norm = (s) => s.trim().toLowerCase();
 
-  // Checklist of what the current task needs; also drives the "all done" highlight.
   const getGoal = () => {
     const id = currentStep.id;
     if (id === 'TD1') {
@@ -566,18 +612,28 @@ export default function App() {
     if (uiMode === 'adapted') setToast({ msg, big, id: Date.now() });
   };
 
-  // Called when the participant performs the final action of a task. It celebrates completion only;
-  // it never checks or hints at correctness, so wrong answers stay visible in the logged data.
-  const finishTask = (msg) => {
-    if (uiMode !== 'adapted') return;
-    setFinished(true);
-    say(msg, true);
-  };
+  // Automatically move to the feedback form when the task is completed successfully
+  useEffect(() => {
+    if (screen !== 'task' || autoAdvancingRef.current) return;
+    if (getGoal().every((g) => g.d)) {
+      autoAdvancingRef.current = true;
+      const exactDurationMs = Math.max(1, Date.now() - taskStartMs);
+      setFinished(true);
+      if (uiMode === 'adapted') {
+        say('Task completed!', true);
+      }
+      const delay = uiMode === 'adapted' ? 1200 : 600;
+      autoTimerRef.current = setTimeout(() => {
+        autoTimerRef.current = null;
+        finishCurrentStep(false, exactDurationMs);
+      }, delay);
+    }
+  });
 
   const renderAdapted = () => {
     const id = currentStep.id;
     const goal = getGoal();
-    const allDone = finished; // finished = final action performed, whether or not every checklist item is ticked
+    const allDone = finished;
     const free = (q) => ({ free: true, q });
     const chipS = (on) => ({ padding: '12px 18px', borderRadius: 10, border: on ? '2px solid #2563EB' : '1px solid #CBD5E1', backgroundColor: on ? '#EFF6FF' : '#FFF', fontWeight: 600, fontSize: 15, cursor: 'pointer' });
     const bigIn = { width: '100%', padding: 12, fontSize: 16, borderRadius: 10, border: '2px solid #2563EB', boxSizing: 'border-box' };
@@ -666,7 +722,7 @@ export default function App() {
             ok: true,
             next: 'Save changes ✓',
             body: <div style={{ lineHeight: 1.9 }}>🕒 {to12(editTime)}<br />📁 {editLabel}</div>,
-            go: () => { const tid = editingTodoId; if (handleSaveTodoEdit(tid)) { finishTask('Task updated!'); setWiz(1); } }
+            go: () => { const tid = editingTodoId; if (handleSaveTodoEdit(tid)) { setWiz(1); } }
           }
         ];
       } else {
@@ -690,7 +746,7 @@ export default function App() {
                 {filteredProducts.map((p) => (
                   <div key={p.id} style={{ padding: 14, border: '1px solid #E2E8F0', borderRadius: 10, display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
                     <span>{p.icon} <b>{p.name}</b><br /><small style={{ color: '#64748B' }}>Size {p.size} • {p.color} • ${p.price}</small></span>
-                    <button onClick={() => { logClick(); setCart([p]); finishTask('Added to your cart!'); }} style={pill('#2563EB')}>Add to Cart</button>
+                    <button onClick={() => { logClick(); setCart([p]); }} style={pill('#2563EB')}>Add to Cart</button>
                   </div>
                 ))}
               </div>
@@ -740,7 +796,7 @@ export default function App() {
             ok: true,
             next: `Place order ($${finalTotal})`,
             body: <div style={{ lineHeight: 1.9 }}>{item ? item.name : ''} × {qty}<br />Total: <b>${finalTotal}</b><br />📍 {address}</div>,
-            go: () => { logClick(); setOrderPlaced(true); finishTask('Order placed!'); }
+            go: () => { logClick(); setOrderPlaced(true); }
           }
         ];
         ctx = () => (
@@ -765,7 +821,7 @@ export default function App() {
           ok: true,
           next: 'Confirm appointment ✓',
           body: <div style={{ lineHeight: 1.9 }}>🏥 {clinic}<br />📅 {fmtDate(bookingDate)} at {to12(bookingTime)}<br />👤 {patientName}</div>,
-          go: () => { logClick(); setBookingConfirmed(true); finishTask('Appointment booked!'); }
+          go: () => { logClick(); setBookingConfirmed(true); }
         }
       ];
       ctx = () => clinic ? (
@@ -822,7 +878,7 @@ export default function App() {
         )}
 
         <div style={card}>
-          <h2 style={{ margin: wizardOn ? '0 0 16px' : 0, fontSize: 18 }}>{allDone ? '🎉 You have finished the steps. Press “Complete Task ✓” at the top when you are ready.' : cur.q}</h2>
+          <h2 style={{ margin: wizardOn ? '0 0 16px' : 0, fontSize: 18 }}>{allDone ? '🎉 Task complete! Moving to the feedback form…' : cur.q}</h2>
           {wizardOn && (
             <>
               <Spot active={!cur.ok}>{cur.body}</Spot>
@@ -940,12 +996,6 @@ export default function App() {
               >
                 Give Up
               </button>
-              <button
-                onClick={() => finishCurrentStep(false)}
-                style={{ padding: '8px 16px', backgroundColor: '#16A34A', color: '#FFF', border: 'none', borderRadius: '6px', fontWeight: 700, cursor: 'pointer', fontSize: '13px' , ...(uiMode === 'adapted' && finished ? { boxShadow: '0 0 0 4px #FDE047', outline: '2px solid #FFF' } : {}) }}
-              >
-                Complete Task ✓
-              </button>
             </div>
           </div>
 
@@ -954,40 +1004,30 @@ export default function App() {
           {/* APP 1: TO-DO LIST (standard) */}
           {currentStep.ui === 'todo' && uiMode === 'standard' && (
             <div style={{ maxWidth: '1120px', margin: '24px auto', padding: '0 16px' }}>
-              <header style={{ backgroundColor: uiMode === 'standard' ? '#4F46E5' : '#FFFFFF', color: uiMode === 'standard' ? '#FFF' : '#0F172A', padding: '14px 22px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', border: uiMode === 'adapted' ? '1px solid #E2E8F0' : 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
+              <header style={{ backgroundColor: '#4F46E5', color: '#FFF', padding: '14px 22px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
-                  <span style={{ fontSize: '20px', fontWeight: 800 }}>
-                    {uiMode === 'standard' ? '⚡ TaskMaster Pro' : '✓ TaskMaster Focus'}
-                  </span>
-                  {uiMode === 'standard' ? (
-                    <nav style={{ display: 'flex', gap: '14px', fontSize: '13px', opacity: 0.9 }}>
-                      <span onClick={logError} style={{ cursor: 'pointer' }}>Dashboard</span>
-                      <span onClick={logError} style={{ cursor: 'pointer' }}>Calendar</span>
-                      <span onClick={logError} style={{ cursor: 'pointer' }}>Analytics</span>
-                      <span onClick={logError} style={{ cursor: 'pointer' }}>Team Space</span>
-                    </nav>
-                  ) : (
-                    <span style={{ fontSize: '12px', backgroundColor: '#EFF6FF', color: '#1D4ED8', padding: '4px 10px', borderRadius: '20px', fontWeight: 600 }}>
-                      Calm Workspace
-                    </span>
-                  )}
+                  <span style={{ fontSize: '20px', fontWeight: 800 }}>⚡ TaskMaster Pro</span>
+                  <nav style={{ display: 'flex', gap: '14px', fontSize: '13px', opacity: 0.9 }}>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Dashboard</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Calendar</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Analytics</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Team Space</span>
+                  </nav>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '10px', fontSize: '13px' }}>
-                  {uiMode === 'standard' && (
-                    <button onClick={logError} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', color: '#FFF', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer' }}>🔔 5</button>
-                  )}
+                  <button onClick={logError} style={{ background: 'rgba(255,255,255,0.2)', border: 'none', color: '#FFF', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer' }}>🔔 5</button>
                   <span style={{ fontWeight: 600 }}>👤 Workspace</span>
                 </div>
               </header>
 
-              {uiMode === 'standard' && !promoDismissed && (
+              {!promoDismissed && (
                 <div style={{ background: 'linear-gradient(90deg, #EC4899, #8B5CF6)', color: '#FFF', padding: '10px 16px', borderRadius: '10px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px' }}>
                   <span onClick={logError} style={{ cursor: 'pointer' }}>🎉 <b>PRO UPGRADE:</b> Unlock AI Scheduling, Unlimited Tags & Team Sync for 50% off!</span>
                   <button onClick={() => { logClick(); setPromoDismissed(true); }} style={{ background: 'transparent', color: '#FFF', border: '1px solid #FFF', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer' }}>✕</button>
                 </div>
               )}
 
-              <div style={{ display: 'grid', gridTemplateColumns: uiMode === 'standard' ? '220px 1fr 240px' : '220px 1fr', gap: '18px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: '220px 1fr 240px', gap: '18px' }}>
                 <aside style={{ backgroundColor: '#FFF', padding: '16px', borderRadius: '12px', border: '1px solid #E2E8F0', height: 'fit-content' }}>
                   <div style={{ fontSize: '11px', fontWeight: 700, color: '#64748B', textTransform: 'uppercase', marginBottom: '10px' }}>My Lists</div>
                   {['All Tasks', ...labels].map((l, idx) => (
@@ -1051,7 +1091,7 @@ export default function App() {
                           </div>
                           <div style={{ fontSize: '12px', color: '#475569', marginTop: '4px', marginLeft: '24px' }}>
                             <span style={{ backgroundColor: '#F1F5F9', padding: '2px 7px', borderRadius: '4px', fontWeight: 600 }}>{t.label}</span>
-                             • 📅 {t.dueDate} • 🕒 <b>{to12(t.time)}</b> • {t.alarm ? '🔔 Alarm ON' : '🔕 Alarm OFF'}
+                             • 📅 {t.dueDate} • 🕒 <b>{to12(t.time)}</b> • {t.alarm ? '🔔 Alarm ON' : '🔕 Alarm OFF'}
                           </div>
                         </div>
                         <div style={{ display: 'flex', gap: '8px' }}>
@@ -1097,23 +1137,21 @@ export default function App() {
                   </div>
                 </main>
 
-                {uiMode === 'standard' && (
-                  <aside style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
-                    <div style={{ backgroundColor: '#FFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                      <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>🔥 Weekly Streak</div>
-                      <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '10px' }}>You're ahead of 82% of users this week!</div>
-                      <button onClick={logError} style={{ width: '100%', padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>View Leaderboard</button>
+                <aside style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+                  <div style={{ backgroundColor: '#FFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
+                    <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>🔥 Weekly Streak</div>
+                    <div style={{ fontSize: '12px', color: '#64748B', marginBottom: '10px' }}>You're ahead of 82% of users this week!</div>
+                    <button onClick={logError} style={{ width: '100%', padding: '7px', borderRadius: '6px', border: '1px solid #CBD5E1', backgroundColor: '#F8FAFC', cursor: 'pointer', fontSize: '12px', fontWeight: 600 }}>View Leaderboard</button>
+                  </div>
+                  <div style={{ backgroundColor: '#FFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
+                    <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>💬 Team Activity</div>
+                    <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.6 }}>
+                      - Maya finished "Q4 Deck"<br />
+                      - Ali commented on "Sprint"<br />
+                      - New template pack available
                     </div>
-                    <div style={{ backgroundColor: '#FFF', padding: '14px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                      <div style={{ fontWeight: 700, fontSize: '13px', marginBottom: '6px' }}>💬 Team Activity</div>
-                      <div style={{ fontSize: '12px', color: '#64748B', lineHeight: 1.6 }}>
-                        • Maya finished "Q4 Deck"<br />
-                        • Ali commented on "Sprint"<br />
-                        • New template pack available
-                      </div>
-                    </div>
-                  </aside>
-                )}
+                  </div>
+                </aside>
               </div>
             </div>
           )}
@@ -1121,14 +1159,14 @@ export default function App() {
           {/* APP 2: SHOPPING SITE */}
           {currentStep.ui === 'shopping' && uiMode === 'standard' && (
             <div style={{ maxWidth: '1160px', margin: '24px auto', padding: '0 16px' }}>
-              <header style={{ backgroundColor: uiMode === 'standard' ? '#1E293B' : '#FFFFFF', color: uiMode === 'standard' ? '#FFF' : '#0F172A', padding: '14px 24px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', border: uiMode === 'adapted' ? '1px solid #E2E8F0' : 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
+              <header style={{ backgroundColor: '#1E293B', color: '#FFF', padding: '14px 24px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '24px' }}>
                   <span style={{ fontSize: '21px', fontWeight: 800, letterSpacing: '-0.5px' }}>🛍️ FocusMart</span>
                   <nav style={{ display: 'flex', gap: '16px', fontSize: '13px', opacity: 0.85 }}>
-                    <span onClick={uiMode === 'standard' ? logError : undefined} style={{ cursor: 'pointer', fontWeight: 600 }}>Footwear</span>
-                    <span onClick={uiMode === 'standard' ? logError : undefined} style={{ cursor: 'pointer' }}>Apparel</span>
-                    <span onClick={uiMode === 'standard' ? logError : undefined} style={{ cursor: 'pointer' }}>Accessories</span>
-                    {uiMode === 'standard' && <span onClick={logError} style={{ cursor: 'pointer', color: '#FDE047', fontWeight: 700 }}>🔥 Flash Deals</span>}
+                    <span onClick={logError} style={{ cursor: 'pointer', fontWeight: 600 }}>Footwear</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Apparel</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Accessories</span>
+                    <span onClick={logError} style={{ cursor: 'pointer', color: '#FDE047', fontWeight: 700 }}>🔥 Flash Deals</span>
                   </nav>
                 </div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '16px', fontSize: '13px' }}>
@@ -1139,7 +1177,7 @@ export default function App() {
                 </div>
               </header>
 
-              {uiMode === 'standard' && !promoDismissed && (
+              {!promoDismissed && (
                 <div style={{ background: 'linear-gradient(90deg, #F97316, #EF4444)', color: '#FFF', padding: '10px 18px', borderRadius: '10px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '13px' }}>
                   <span onClick={logError} style={{ cursor: 'pointer' }}>⚡ <b>LIMITED TIME OFFER:</b> Free Express Shipping on orders over $99 + Spin the Wheel for Bonus Coupons!</span>
                   <button onClick={() => { logClick(); setPromoDismissed(true); }} style={{ background: 'transparent', color: '#FFF', border: '1px solid #FFF', padding: '2px 8px', borderRadius: '4px', cursor: 'pointer' }}>✕</button>
@@ -1196,9 +1234,7 @@ export default function App() {
                         <div>
                           <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '8px' }}>
                             <span style={{ fontSize: '28px' }}>{prod.icon}</span>
-                            {uiMode === 'standard' && (
-                              <span style={{ fontSize: '11px', fontWeight: 700, backgroundColor: '#FEF3C7', color: '#B45309', padding: '3px 7px', borderRadius: '4px' }}>{prod.badge}</span>
-                            )}
+                            <span style={{ fontSize: '11px', fontWeight: 700, backgroundColor: '#FEF3C7', color: '#B45309', padding: '3px 7px', borderRadius: '4px' }}>{prod.badge}</span>
                           </div>
                           <div style={{ fontSize: '11px', color: '#64748B', fontWeight: 600 }}>{prod.brand}</div>
                           <div style={{ fontWeight: 700, fontSize: '15px', margin: '2px 0 4px' }}>{prod.name}</div>
@@ -1208,9 +1244,7 @@ export default function App() {
                         <div>
                           <div style={{ display: 'flex', alignItems: 'baseline', gap: '8px', marginBottom: '10px' }}>
                             <span style={{ fontSize: '18px', fontWeight: 800, color: '#0F172A' }}>${prod.price}</span>
-                            {uiMode === 'standard' && (
-                              <span style={{ fontSize: '12px', color: '#94A3B8', textDecoration: 'line-through' }}>${prod.oldPrice}</span>
-                            )}
+                            <span style={{ fontSize: '12px', color: '#94A3B8', textDecoration: 'line-through' }}>${prod.oldPrice}</span>
                           </div>
                           <button
                             onClick={() => { logClick(); setCart([prod]); }}
@@ -1314,20 +1348,20 @@ export default function App() {
           {/* APP 3: APPOINTMENT BOOKING */}
           {currentStep.ui === 'booking' && uiMode === 'standard' && (
             <div style={{ maxWidth: '1040px', margin: '24px auto', padding: '0 16px' }}>
-              <header style={{ backgroundColor: uiMode === 'standard' ? '#0F766E' : '#FFFFFF', color: uiMode === 'standard' ? '#FFF' : '#0F172A', padding: '14px 24px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', border: uiMode === 'adapted' ? '1px solid #E2E8F0' : 'none', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
+              <header style={{ backgroundColor: '#0F766E', color: '#FFF', padding: '14px 24px', borderRadius: '12px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '16px', boxShadow: '0 2px 6px rgba(0,0,0,0.05)' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '20px' }}>
                   <span style={{ fontSize: '20px', fontWeight: 800 }}>🏥 MediBook Health Portal</span>
                   <nav style={{ display: 'flex', gap: '16px', fontSize: '13px', opacity: 0.9 }}>
                     <span style={{ fontWeight: 700 }}>Book Visit</span>
-                    <span onClick={uiMode === 'standard' ? logError : undefined} style={{ cursor: 'pointer' }}>Doctors</span>
-                    <span onClick={uiMode === 'standard' ? logError : undefined} style={{ cursor: 'pointer' }}>Insurance</span>
-                    <span onClick={uiMode === 'standard' ? logError : undefined} style={{ cursor: 'pointer' }}>Help Center</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Doctors</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Insurance</span>
+                    <span onClick={logError} style={{ cursor: 'pointer' }}>Help Center</span>
                   </nav>
                 </div>
                 <span style={{ fontSize: '13px', fontWeight: 600 }}>📞 24/7 Nurse Line</span>
               </header>
 
-              {uiMode === 'standard' && !promoDismissed && (
+              {!promoDismissed && (
                 <div style={{ backgroundColor: '#FEF3C7', border: '1px solid #F59E0B', color: '#92400E', padding: '10px 16px', borderRadius: '10px', marginBottom: '16px', display: 'flex', justifyContent: 'space-between', fontSize: '13px' }}>
                   <span onClick={logError} style={{ cursor: 'pointer' }}>📢 <b>Seasonal Flu Shots Available!</b> Walk-ins welcome Monday–Friday. Download our mobile app for lab results.</span>
                   <button onClick={() => { logClick(); setPromoDismissed(true); }} style={{ border: 'none', background: 'none', cursor: 'pointer', fontWeight: 700 }}>✕</button>
@@ -1336,94 +1370,63 @@ export default function App() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 320px', gap: '18px', alignItems: 'start' }}>
                 <main style={{ backgroundColor: '#FFF', padding: '24px', borderRadius: '12px', border: '1px solid #E2E8F0' }}>
-                  {uiMode === 'adapted' && (
-                    <div style={{ marginBottom: '20px' }}>
-                      <div style={{ display: 'flex', justifyContent: 'space-between', fontSize: '12px', fontWeight: 700, color: '#2563EB', marginBottom: '6px' }}>
-                        <span>1. Clinic & Time</span>
-                        <span>2. Patient Info</span>
-                        <span>3. Review & Confirm</span>
-                      </div>
-                      <div style={{ width: '100%', height: '8px', backgroundColor: '#E2E8F0', borderRadius: '4px', overflow: 'hidden' }}>
-                        <div style={{ width: `${(bookingStep / 3) * 100}%`, height: '100%', backgroundColor: '#2563EB', transition: 'width 0.2s' }} />
-                      </div>
-                    </div>
-                  )}
-
                   <h2 style={{ margin: '0 0 16px', fontSize: '18px' }}>Schedule an Appointment</h2>
 
-                  {(uiMode === 'standard' || bookingStep === 1) && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '18px' }}>
-                      <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Select Clinic Location</label>
-                        <select value={clinic} onChange={(e) => { logClick(); setClinic(e.target.value); }} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}>
-                          <option value="">Select a clinic…</option>
-                          <option value="Focus Clinic">Focus Clinic — Downtown</option>
-                          <option value="City Health">City Health — Westside</option>
-                        </select>
-                      </div>
-                      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Appointment Date</label>
-                          <input type="date" value={bookingDate} onChange={(e) => { logClick(); setBookingDate(e.target.value); }} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
-                        </div>
-                        <div>
-                          <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Preferred Time</label>
-                          <input type="time" value={bookingTime} onChange={(e) => { logClick(); setBookingTime(e.target.value); }} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
-                        </div>
-                      </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '18px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Select Clinic Location</label>
+                      <select value={clinic} onChange={(e) => { logClick(); setClinic(e.target.value); }} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1' }}>
+                        <option value="">Select a clinic…</option>
+                        <option value="Focus Clinic">Focus Clinic — Downtown</option>
+                        <option value="City Health">City Health — Westside</option>
+                      </select>
                     </div>
-                  )}
-
-                  {(uiMode === 'standard' || bookingStep === 2) && (
-                    <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '18px' }}>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px' }}>
                       <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Patient Full Name</label>
-                        <input type="text" placeholder="e.g., Alex" value={patientName} onChange={(e) => setPatientName(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Appointment Date</label>
+                        <input type="date" value={bookingDate} onChange={(e) => { logClick(); setBookingDate(e.target.value); }} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
                       </div>
                       <div>
-                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Contact Phone (Optional)</label>
-                        <input type="text" value={patientPhone} onChange={(e) => setPatientPhone(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                        <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Preferred Time</label>
+                        <input type="time" value={bookingTime} onChange={(e) => { logClick(); setBookingTime(e.target.value); }} style={{ width: '100%', padding: '9px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
                       </div>
                     </div>
-                  )}
+                  </div>
 
-                  {(uiMode === 'standard' || bookingStep === 3) && (
-                    <div style={{ padding: '16px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #CBD5E1', marginBottom: '18px', fontSize: '14px', lineHeight: 1.7 }}>
-                      <div style={{ fontWeight: 700, marginBottom: '6px' }}>Appointment Review</div>
-                      <div>🏥 <b>Clinic:</b> {clinic || '(not chosen)'}</div>
-                      <div>📅 <b>Date & Time:</b> {fmtDate(bookingDate) || '(date not chosen)'} at {to12(bookingTime)}</div>
-                      <div>👤 <b>Patient:</b> {patientName || '(Not entered yet)'}</div>
-                      {bookingConfirmed && (
-                        <div style={{ marginTop: '10px', padding: '10px', backgroundColor: '#DCFCE7', color: '#166534', borderRadius: '8px', fontWeight: 700 }}>
-                          ✓ Appointment Confirmed! Reference #MB-8492
-                        </div>
-                      )}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: '14px', marginBottom: '18px' }}>
+                    <div>
+                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Patient Full Name</label>
+                      <input type="text" placeholder="e.g., Alex" value={patientName} onChange={(e) => setPatientName(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
                     </div>
-                  )}
+                    <div>
+                      <label style={{ display: 'block', fontSize: '13px', fontWeight: 600, marginBottom: '5px' }}>Contact Phone (Optional)</label>
+                      <input type="text" value={patientPhone} onChange={(e) => setPatientPhone(e.target.value)} style={{ width: '100%', padding: '10px', borderRadius: '8px', border: '1px solid #CBD5E1', boxSizing: 'border-box' }} />
+                    </div>
+                  </div>
 
-                  <div style={{ display: 'flex', justifyContent: 'space-between', gap: '10px' }}>
-                    {uiMode === 'adapted' && bookingStep > 1 ? (
-                      <button onClick={() => { logClick(); setBookingStep((s) => s - 1); }} style={{ padding: '10px 18px', borderRadius: '8px', border: '1px solid #CBD5E1', backgroundColor: '#FFF', cursor: 'pointer', fontWeight: 600 }}>
-                        ← Back
-                      </button>
-                    ) : <div />}
-
-                    {uiMode === 'adapted' && bookingStep < 3 ? (
-                      <button onClick={() => { logClick(); setBookingStep((s) => s + 1); }} style={{ padding: '10px 22px', backgroundColor: '#2563EB', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}>
-                        Continue →
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => {
-                          logClick();
-                          if (patientName.trim() && clinic && bookingDate && bookingTime) setBookingConfirmed(true);
-                          else logError();
-                        }}
-                        style={{ padding: '10px 22px', backgroundColor: '#16A34A', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
-                      >
-                        Confirm Appointment
-                      </button>
+                  <div style={{ padding: '16px', backgroundColor: '#F8FAFC', borderRadius: '10px', border: '1px solid #CBD5E1', marginBottom: '18px', fontSize: '14px', lineHeight: 1.7 }}>
+                    <div style={{ fontWeight: 700, marginBottom: '6px' }}>Appointment Review</div>
+                    <div>🏥 <b>Clinic:</b> {clinic || '(not chosen)'}</div>
+                    <div>📅 <b>Date & Time:</b> {fmtDate(bookingDate) || '(date not chosen)'} at {to12(bookingTime)}</div>
+                    <div>👤 <b>Patient:</b> {patientName || '(Not entered yet)'}</div>
+                    {bookingConfirmed && (
+                      <div style={{ marginTop: '10px', padding: '10px', backgroundColor: '#DCFCE7', color: '#166534', borderRadius: '8px', fontWeight: 700 }}>
+                        ✓ Appointment Confirmed! Reference #MB-8492
+                      </div>
                     )}
+                  </div>
+
+                  <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                    <button
+                      onClick={() => {
+                        logClick();
+                        if (patientName.trim() && clinic && bookingDate && bookingTime) setBookingConfirmed(true);
+                        else logError();
+                      }}
+                      style={{ padding: '10px 22px', backgroundColor: '#16A34A', color: '#FFF', border: 'none', borderRadius: '8px', fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Confirm Appointment
+                    </button>
                   </div>
                 </main>
 
@@ -1491,7 +1494,7 @@ export default function App() {
 
       {/* ================= SCREEN 4: PLAIN-LANGUAGE FINAL QUESTIONS ================= */}
       {screen === 'endSurvey' && (
-        <div style={{ maxWidth: '620px', margin: '40px auto', backgroundColor: '#FFF', padding: '32px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
+        <div style={{ maxWidth: '640px', margin: '40px auto', backgroundColor: '#FFF', padding: '32px', borderRadius: '14px', boxShadow: '0 4px 16px rgba(0,0,0,0.08)' }}>
           <h2 style={{ margin: '0 0 6px' }}>Final Questions About Your Experience</h2>
           <p style={{ margin: '0 0 22px', fontSize: '14px', color: '#64748B' }}>
             Please compare the two versions you just used (Standard vs. ADHD-Optimized).
@@ -1570,9 +1573,32 @@ export default function App() {
               <input type="range" min="0" max="10" value={overallEase} onChange={(e) => setOverallEase(e.target.value)} style={{ width: '100%' }} />
             </div>
 
+            <div style={{ borderTop: '1px solid #E2E8F0', paddingTop: '18px', marginTop: '4px' }}>
+              <h3 style={{ margin: '0 0 4px', fontSize: '16px' }}>How much do you agree with these statements about the interface you preferred?</h3>
+              <p style={{ margin: '0 0 16px', fontSize: '13px', color: '#64748B' }}>0 = Strongly Disagree, 10 = Strongly Agree</p>
+
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
+                {HEURISTIC_QUESTIONS.map((q, idx) => (
+                  <div key={q.key}>
+                    <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
+                      {9 + idx}. {q.label} <b>({heuristics[q.key]}/10)</b>
+                    </label>
+                    <input
+                      type="range"
+                      min="0"
+                      max="10"
+                      value={heuristics[q.key]}
+                      onChange={(e) => setHeuristics((prev) => ({ ...prev, [q.key]: Number(e.target.value) }))}
+                      style={{ width: '100%' }}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
             <div>
               <label style={{ display: 'block', fontSize: '14px', fontWeight: 600, marginBottom: '6px' }}>
-                9. Any final thoughts or suggestions? (Optional)
+                19. Any final thoughts or suggestions? (Optional)
               </label>
               <textarea
                 rows="3"
@@ -1602,6 +1628,7 @@ export default function App() {
               setParticipantName('');
               setAge('');
               setConsent(false);
+              setHeuristics(DEFAULT_HEURISTICS);
               setFinalComments('');
               setScreen('screening');
             }}
