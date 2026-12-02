@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 
-const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycbyLtxVOtZbbaMgB4-b83aR3X5_rZl-QtBp4gWXyut14_jzLS0ZZHGq7YYROtqKT2_RH/exec';
+const GOOGLE_SHEET_URL = 'https://script.google.com/macros/s/AKfycbzGsJWrpRt9v8xO8w3WHx4dgasAGfsMqNVb3VZC6v6dAzGWuE9K-phKF_KB3poA-f_m/exec';
 
 const BASE_TASKS = [
   {
@@ -342,6 +342,7 @@ export default function App() {
   const [qtyTouched, setQtyTouched] = useState(false);
   const [toast, setToast] = useState(null);
   const [finished, setFinished] = useState(false);
+  const [readyTrial, setReadyTrial] = useState(-1);
 
   // Refs to prevent double-triggering auto-advance
   const autoAdvancingRef = useRef(false);
@@ -354,7 +355,10 @@ export default function App() {
   }, [toast]);
 
   useEffect(() => {
-    if (screen !== 'task') return;
+    if (screen !== 'task') {
+      setReadyTrial(-1);
+      return;
+    }
     autoAdvancingRef.current = false;
     if (autoTimerRef.current) {
       clearTimeout(autoTimerRef.current);
@@ -397,6 +401,8 @@ export default function App() {
     setBookingTime('');
     setPatientName('');
     setBookingConfirmed(false);
+
+    setReadyTrial(stepIndex);
   }, [stepIndex, screen]);
 
   const logClick = () => setClicks((c) => c + 1);
@@ -614,7 +620,7 @@ export default function App() {
 
   // Automatically move to the feedback form when the task is completed successfully
   useEffect(() => {
-    if (screen !== 'task' || autoAdvancingRef.current) return;
+    if (screen !== 'task' || readyTrial !== stepIndex || autoAdvancingRef.current) return;
     if (getGoal().every((g) => g.d)) {
       autoAdvancingRef.current = true;
       const exactDurationMs = Math.max(1, Date.now() - taskStartMs);
@@ -926,6 +932,7 @@ export default function App() {
               if (!participantName.trim() || !age || !consent) return;
               setTaskLogs([]);
               setStepIndex(0);
+              setReadyTrial(-1);
               setScreen('task');
             }}
             style={{ display: 'flex', flexDirection: 'column', gap: '15px' }}
